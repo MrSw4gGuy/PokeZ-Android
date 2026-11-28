@@ -29,9 +29,12 @@ como são), então nenhum emulador e nenhuma tradução de instruções rodam en
 É baseado no **[LAS Recomp](https://github.com/peiikai/LASRecomp)**, do Peiikai, e no **ZA Recomp**, do Hexveil404.
 
 > [!IMPORTANT]
-> **Você precisa da sua própria cópia do jogo, e compila o APK você mesmo.** Nenhum arquivo, código, recurso ou fonte
-> do jogo vem incluído. O APK que você compila contém o código do jogo recompilado a partir do *seu* dump, por isso
-> não existe APK pronto para baixar, e você nunca deve compartilhar o seu.
+> **Você precisa da sua própria cópia do jogo.** Nenhum arquivo, código, recurso ou fonte do jogo vem incluído. Há
+> dois caminhos:
+> - **O APK público** (`PokeZ-Android`): não tem código do jogo. No celular você escolhe os seus próprios `.nsp` e
+>   keys, e o app compila o código do jogo a partir deles, no próprio celular (cerca de 12 minutos, uma vez só).
+> - **Compilar o APK no seu PC** (`ZA Recomp`): o código do jogo é compilado no PC a partir do seu dump e vai dentro do
+>   APK. Esse APK contém código recompilado do *seu* dump: guarde para os seus aparelhos e nunca o compartilhe.
 
 ## Conteúdo
 
@@ -54,6 +57,8 @@ própria Qualcomm) com Pokémon Legends: Z-A **2.0.2**, a partir de um save novo
 |---|---|
 | Tela inicial, verificação dos arquivos do jogo | Funciona |
 | Arquivos do jogo | **Lidos direto dos seus próprios `.nsp`** (2026-11-28): na tela inicial você escolhe o jogo base, a atualização, a DLC e as keys, uma etapa de cada vez, de onde eles estiverem no celular. Nada grande é copiado (o app guarda só ~40 MB), e um emulador como o Eden pode continuar usando os mesmos arquivos. Cada etapa só aceita o próprio tipo de arquivo, e as keys são conferidas na hora da escolha |
+| Código do jogo compilado no celular | **Funciona** (2026-11-28, o APK público): depois da escolha dos arquivos, a tela inicial gera o código C do jogo a partir deles (Python 3.14, o mesmo gerador do PC: o mesmo código, byte a byte) e o compila (zig, 8 de cada vez). No S25+ levou **12 minutos** (741 s), com pelo menos 1,4 GB de RAM livres e o celular a 44 °C; é feito uma vez só, e continua de onde parou se o app fechar. Celulares sem as instruções atômicas do ARMv8.1 são recusados |
+| Tela | Sempre em tela cheia: sem a barra de status e a de navegação (um deslize a partir da borda mostra as duas por um instante) |
 | Escolha de idioma, criação do save, criação de personagem, nome | Funciona |
 | Cenas da introdução, trem, Lumiose | Funciona, com o pop-in do próprio jogo; em Lumiose o jogo ainda pode parar com um erro de GPU (abaixo) |
 | Taxa de quadros | Três taxas em Configurações > Vídeo: 30 fps (a do próprio jogo no Switch), 40 fps e 60 fps. **40 fps** (2026-11-28): cada quadro avança o mundo exatamente o tempo que fica na tela - inclusive frações do passo de 1/60 s do jogo - com a tela a 80 Hz, então o movimento é regular e na velocidade certa; andando por Lumiose com um save 100% rodou a 37-40 fps, com 89-99% dos quadros na tela exatamente o seu tempo (os antigos modos de 40 / 45 fps, em passos inteiros de 1/60 s, tremiam; 48 fps do mesmo jeito não segurou 48 na cidade). **60 fps**: com a sobreposição CPU/GPU ligada (2026-11-25) a estação segura 60 e Lumiose roda a cerca de 51 no driver da Qualcomm; o **30 / 60 fps dinâmico** vai para 30 em vez de câmera lenta quando 60 não segura |
@@ -63,7 +68,7 @@ própria Qualcomm) com Pokémon Legends: Z-A **2.0.2**, a partir de um save novo
 | Salvar | Funciona |
 | Memória | Cerca de 3 GB em uso |
 | Aquecimento | O **perfil térmico** (Configurações > Vídeo) escolhe a taxa junto: Com cooler (60 fps, mantém a resolução escolhida), Sem cooler (40 fps), Economia (30 fps); os dois últimos baixam a resolução perto do limite de aquecimento. Com cooler em Lumiose, a folga térmica (1,0 = o celular começa a reduzir o clock) ficou em cerca de 0,73 a 40 fps; a 60 fps estabilizou em 0,92-0,93 |
-| Upscaling | Snapdragon Game Super Resolution (o upscaler da própria Qualcomm) por padrão; AMD FSR 1 e bilinear no menu |
+| Upscaling | O APK público começa com **FSR 2 a 67%** (anti-aliasing temporal que também amplia a imagem), 30 fps, texturas médias, sombras reduzidas, sem profundidade de campo, e o **Turnip** como driver da GPU nos Adreno 8xx (abaixo): com o driver da própria Qualcomm o FSR 2 ficava pixelado no S25+ (2026-11-28). Sem o FSR 2: Snapdragon Game Super Resolution (o upscaler da própria Qualcomm), AMD FSR 1 ou bilinear |
 | Uso de CPU | Os eventos da janela são checados a cada 4 ms (2026-11-28), em vez da espera do SDL, que girava cerca de 1.000 vezes por segundo: cerca de 21% menos CPU no mesmo trajeto, menos quadros lentos depois do carregamento |
 | DLC | A DLC `0100F43008C45002`, preparada pelo `.nsp` dela (com o `title.keys` que tem a chave dela), aparece como pronta no menu do jogo (2026-11-28); o conteúdo dela ainda não foi jogado |
 
@@ -84,12 +89,29 @@ própria Qualcomm) com Pokémon Legends: Z-A **2.0.2**, a partir de um save novo
 | | |
 |---|---|
 | **Celular** | Android 12 ou mais novo, arm64 (64 bits), Vulkan 1.3. Testado: só Snapdragon 8 Elite (Adreno 830) |
-| **RAM** | 8 GB no mínimo; testado com 12 GB |
-| **Armazenamento** | Os seus `.nsp` no celular (cerca de 6,4 GB, onde você já guarda), mais cerca de 600 MB para o APK e os arquivos do próprio app |
+| **RAM** | 8 GB no mínimo; testado com 12 GB (compilar o código do jogo no celular usa cerca de 4,5 GB por alguns minutos: não testado com 8 GB) |
+| **Armazenamento** | Os seus `.nsp` no celular (cerca de 6,4 GB, onde você já guarda), mais cerca de 600 MB para o APK e os arquivos do próprio app; o APK público precisa ainda de cerca de 1 GB para o código do jogo que ele compila |
 | **Jogo** | Pokémon Legends: Z-A **2.0.2** (versão do Switch 1): o jogo base e a atualização em `.nsp`, com as `prod.keys` do seu próprio Switch (de um firmware pelo menos tão novo quanto o jogo pede), e o `title.keys` para uma DLC copiada sem o ticket dela |
-| **Para compilar** | Um PC com Windows 10/11 e WSL2 (Ubuntu 22.04), ou qualquer Linux x86-64; cerca de 30 GB livres; um cabo USB e o [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`) |
+| **Para compilar no PC** (opcional) | Um PC com Windows 10/11 e WSL2 (Ubuntu 22.04), ou qualquer Linux x86-64; cerca de 30 GB livres; um cabo USB e o [platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb`) |
 
 ## Compilar e instalar
+
+### O APK público (o código do jogo compilado no celular)
+
+1. Instale o `PokeZ-Android-public.apk` (ainda não há versão publicada: por enquanto ele é compilado num PC com
+   `PUBLIC=1 za_apk.sh`, abaixo). Ele instala como um app à parte, **PokeZ-Android**, ao lado de um ZA Recomp que você
+   tenha compilado.
+2. Copie os seus `.nsp` e as keys para qualquer pasta do celular (por exemplo, a que o seu emulador usa).
+3. Abra o **PokeZ-Android**. Na página de preparação, escolha cada arquivo na sua linha: **1. Jogo base**,
+   **2. Atualização**, **3. DLC** (opcional), **4. prod.keys** (com `title.keys`, se tiver), e toque em
+   **Preparar o jogo**.
+4. Em seguida o código do jogo é compilado, no celular: cerca de 12 minutos num Snapdragon 8 Elite. Deixe o app aberto,
+   de preferência no carregador; se ele fechar, a próxima tentativa continua de onde parou. Depois toque em **Jogar**.
+
+O APK público traz o gerador de código e um compilador C (Python 3.14 e zig, veja os [Créditos](#créditos)), mas nada
+do jogo: o que ele compila vem dos seus arquivos e fica no seu celular.
+
+### Compilar no seu PC (o código do jogo dentro do APK)
 
 A compilação toda roda no seu PC, com os scripts de [`tools/linux/android-port/`](tools/linux/android-port/README.md);
 esse guia tem cada passo e opção. Resumindo:
@@ -99,6 +121,8 @@ esse guia tem cada passo e opção. Resumindo:
 2. Importe o seu jogo no PC (o código do jogo é compilado a partir dele): coloque o jogo base e a atualização
    (`.nsp` / `.xci`) e as `prod.keys` numa pasta e rode `import_za.sh <essa pasta>`.
 3. Compile o código do jogo e o APK: `build_za.sh`, depois `za_apk.sh`. O código do jogo demora na primeira vez.
+   (`PUBLIC=1 za_apk.sh` compila o APK público: sem o código do jogo, com o compilador dentro; ele confere que nada do
+   jogo entrou.)
 4. Ative a depuração USB no celular, instale o APK e copie os seus `.nsp` e as keys para qualquer pasta do celular
    (por exemplo, a que o seu emulador usa):
 
@@ -144,8 +168,10 @@ celular esquenta (até cerca de 45%). Em **Configurações > Vídeo**:
 
 ### Drivers da GPU
 
-**Configurações > Vídeo > Driver da GPU** escolhe o driver Vulkan: *Do sistema* (o da Qualcomm, o padrão) ou um que
-você adicionou. **Importar driver** aceita um `.zip` no formato de pacote que os emuladores de Android usam (um
+**Configurações > Vídeo > Driver da GPU** escolhe o driver Vulkan: *Do sistema* (o da Qualcomm) ou um que você
+adicionou. O APK público traz o **Turnip Gen8 v39**
+([StevenMXZ/Adreno-Tools-Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/tag/v39), Mesa
+27.0.0-devel) e o escolhe no primeiro uso num Adreno 8xx; as outras GPUs começam no driver do sistema. **Importar driver** aceita um `.zip` no formato de pacote que os emuladores de Android usam (um
 `meta.json` e o `.so` do driver; por exemplo, as versões do Turnip do
 [AdrenoToolsDrivers do K11MCH1](https://github.com/K11MCH1/AdrenoToolsDrivers)) ou um `.so` avulso. Os drivers ficam em
 `Android/data/org.recomp.za/files/drivers/`, onde também dá para colocar um `.so` à mão. Um driver novo vale quando o
@@ -165,8 +191,9 @@ arquivos do Switch e da versão de PC, então passam de um para o outro sem conv
 
 ## O que muda em relação à versão de PC
 
-- O código do jogo é compilado antes, no seu PC, e não pela tela inicial: um app Android não consegue rodar o
-  compilador.
+- O código do jogo é compilado pela tela inicial, como no PC (o APK público), ou no seu PC e posto dentro do APK. No
+  celular, o gerador e o compilador rodam a partir da pasta de bibliotecas do app, o único lugar de onde o Android deixa
+  um app iniciar um programa, e o resultado é carregado da memória interna do app.
 - O driver da Qualcomm não consegue compartilhar a memória do jogo com a GPU do jeito que os drivers de PC fazem, então
   parte dela é compartilhada por um buffer de hardware do Android. É isso que faz o 3D, os personagens e os textos
   aparecerem.
@@ -199,13 +226,19 @@ arquivos do Switch e da versão de PC, então passam de um para o outro sem conv
   DejaVu Sans.
 - **[Snapdragon Game Super Resolution](https://github.com/SnapdragonGameStudios/snapdragon-gsr)**, da Qualcomm
   Innovation Center (BSD-3-Clause, [third_party/sgsr](third_party/sgsr/LICENSE)): o upscaler padrão.
+- **No APK público**: o [Python](https://www.python.org/downloads/android/) 3.14 para Android (Licença PSF) roda o
+  gerador de código; o [zig](https://ziglang.org) (MIT; o Clang e o LLD dele: Apache 2.0 com exceções do LLVM) o
+  compila, com os cabeçalhos C do Android (Apache 2.0 / BSD); o [Turnip](https://docs.mesa3d.org/drivers/freedreno.html)
+  do [Mesa](https://mesa3d.org) (MIT), na compilação de [StevenMXZ](https://github.com/StevenMXZ/Adreno-Tools-Drivers).
+  Os textos das licenças vão dentro do APK (`assets/licenses`).
 
 ## Aviso legal
 
 O PokeZ-Android é um projeto de fãs. Não é afiliado, endossado nem patrocinado pela Nintendo, Game Freak, Creatures ou
 The Pokémon Company. *Pokémon* e *Pokémon Legends: Z-A* são marcas de seus respectivos donos. Nenhum arquivo, código,
-recurso ou fonte do jogo vem incluído; você precisa fornecer sua própria cópia obtida legalmente, e o APK compilado a
-partir dela é só para o seu aparelho.
+recurso ou fonte do jogo vem incluído; você precisa fornecer sua própria cópia obtida legalmente. O APK público não
+tem código do jogo: o código que ele compila a partir dos seus arquivos fica no seu celular. Um APK compilado com o
+código do jogo dentro é só para os seus aparelhos.
 
 O código é distribuído sob a [Licença MIT](LICENSE) (LAS Recomp © Peiikai). Componentes de terceiros mantêm suas
 próprias licenças; veja [docs/LASRecomp-README.md](docs/LASRecomp-README.md#license).
