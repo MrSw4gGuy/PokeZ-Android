@@ -640,7 +640,9 @@ static void unpack_bundled_resources(void) {
     char ini[1100];
     snprintf(ini, sizeof ini, "%s/za-default.ini", dir);
     unpack_asset("za-default.ini", ini, true);
-    // (the game code builder's files: a few hundred, each checked by its size - a few ms once unpacked)
+    // (the game code builder's files - zig's headers, Python's standard library, the generator: ~900 - each checked by
+    // its size, and not at all when files.txt is the one the last complete copy saved beside them: an update of the
+    // APK with other files has another list)
     SDL_IOStream *list = SDL_IOFromFile("gamebuild/files.txt", "rb");
     if (list) {
         Sint64 n = SDL_GetIOSize(list);
@@ -648,8 +650,20 @@ static void unpack_bundled_resources(void) {
         size_t got = txt ? SDL_ReadIO(list, txt, (size_t)n) : 0;
         SDL_CloseIO(list);
         int copied = 0, failed = 0;
+        char stamp[1100];
+        snprintf(stamp, sizeof stamp, "%s/gamebuild-files.txt", dir);
         if (txt) {
             txt[got] = 0;
+            FILE *sf = fopen(stamp, "rb");
+            char *was = (char *)malloc(got + 2);
+            size_t wn = sf ? fread(was, 1, got + 1, sf) : 0;
+            if (sf) fclose(sf);
+            bool same = wn == got && !memcmp(was, txt, got);
+            free(was);
+            if (same) { free(txt); txt = NULL; copied = -1; }
+        }
+        if (txt) {
+            char *keep = strdup(txt);  // (strtok cuts txt up: the stamp is the list as it was)
             for (char *line = strtok(txt, "\r\n"); line; line = strtok(NULL, "\r\n")) {
                 char asset[600], out[1100];
                 snprintf(asset, sizeof asset, "gamebuild/%s", line);
@@ -657,9 +671,15 @@ static void unpack_bundled_resources(void) {
                 if (unpack_asset(asset, out, true)) copied++; else failed++;
             }
             free(txt);
+            FILE *sf = failed ? NULL : fopen(stamp, "wb");
+            if (sf) fwrite(keep, 1, strlen(keep), sf), fclose(sf);
+            free(keep);
         }
-        __android_log_print(failed ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "ZARecomp", "game code builder files: %d in place, %d failed",
-                            copied, failed);
+        if (copied < 0)
+            __android_log_print(ANDROID_LOG_INFO, "ZARecomp", "game code builder files: in place (same list)");
+        else
+            __android_log_print(failed ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "ZARecomp",
+                                "game code builder files: %d in place, %d failed", copied, failed);
     }
     setenv("LARECOMP_RESOURCE_DIR", dir, 1);
 }
