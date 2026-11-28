@@ -70,6 +70,9 @@ static inline void plat_thread_perf_core(int role) { (void)role; }
 // The folder the game code is built in and loaded from for game_dir (internal storage: external is noexec), with a
 // link to game_dir's exefs/ in it (runtime/platform/android.c). NULL: none.
 const char *plat_code_dir(const char *game_dir);
+// A first start's settings, after runtime/paths.c made ini from the release's za-default.ini: the bundled Turnip
+// package into drivers/, chosen on an Adreno 8xx (runtime/platform/android.c)
+void plat_first_run_settings(const char *ini);
 // [addr, addr + size) of fresh guest memory becomes memory the GPU can import (an AHardwareBuffer mapped there: the
 // driver has no host-pointer import). Before anything writes there; one range, false if not (it stays as it was).
 bool plat_gpu_share(uint64_t addr, uint64_t size);

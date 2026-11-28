@@ -346,6 +346,9 @@ void rt_paths_init(void) {
         while (out && (k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
         if (in) fclose(in);
         if (out) fclose(out), fprintf(stderr, "[paths] first run: the release's settings from %s\n", def);
+#ifdef __ANDROID__
+        if (out) plat_first_run_settings("larecomp.ini");  // (the bundled Turnip on an Adreno 8xx)
+#endif
     }
 }
 

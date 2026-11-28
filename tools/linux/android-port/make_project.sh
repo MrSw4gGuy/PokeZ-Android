@@ -280,6 +280,15 @@ if [ "$GAMEBUILD" = 1 ]; then
     cp "$WORK/tools/rando/patch_variants.json" "$G/lasgen/tools/rando/"
     cp "$WORK"/runtime/game_addresses/*.h "$G/lasgen/runtime/game_addresses/"
     cp "$LASGEN/LICENSE.txt" "$APP/app/src/main/assets/licenses/python-LICENSE.txt"
+    # Turnip for Adreno 8xx (fetch_turnip_android.sh): a driver package as the menu imports them (meta.json + library),
+    # installed into <data root>/drivers at the first start and chosen there on those GPUs (runtime/platform/android.c)
+    TURNIP=${TURNIP:-$WORK/build/android/turnip}
+    [ -f "$TURNIP/libvulkan_freedreno.so" ] || { echo "no Turnip in $TURNIP: fetch_turnip_android.sh first"; exit 1; }
+    T=$APP/app/src/main/assets/turnip
+    mkdir -p "$T"
+    cp "$TURNIP/libvulkan_freedreno.so" "$T/"
+    printf '{"name": "Turnip Gen8 v39 (Mesa 27.0.0-devel)", "libraryName": "libvulkan_freedreno.so"}\n' > "$T/meta.json"
+    cp "$WORK/tools/linux/android-port/turnip-LICENSE.txt" "$APP/app/src/main/assets/licenses/turnip-LICENSE.txt"
     (cd "$G" && find . -type f ! -name files.txt | sed 's|^\./||' | sort > files.txt)
     # (and the public APK's first-run settings: runtime/platform/android.c unpacks them for runtime/paths.c)
     cp "$WORK/tools/linux/android-port/za-default-android.ini" "$APP/app/src/main/assets/za-default.ini"

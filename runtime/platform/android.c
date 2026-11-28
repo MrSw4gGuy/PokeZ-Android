@@ -684,6 +684,39 @@ static void unpack_bundled_resources(void) {
     setenv("LARECOMP_RESOURCE_DIR", dir, 1);
 }
 
+// The public APK's first start (runtime/paths.c, right after it copied za-default.ini to the new larecomp.ini; the data
+// root is the working directory): its Turnip package (assets/turnip, tools/linux/android-port/fetch_turnip_android.sh)
+// into drivers/, where F1 > Video > GPU driver lists it, and chosen in larecomp.ini on an Adreno 8xx - the GPUs that build
+// is made for (kgsl's gpu_model: "Adreno830v2" on the S25+). Elsewhere the system's driver stays; a start that can't get
+// the GPU up on Turnip goes back to it by itself (android_vk.c: vk_driver_trial). The personal APK has no such assets.
+#define BUNDLED_TURNIP "turnip-gen8-v39"
+void plat_first_run_settings(const char *ini) {
+    char dst[256];
+    bool ok = true;
+    static const char *const files[] = {"meta.json", "libvulkan_freedreno.so"};
+    for (size_t i = 0; i < sizeof files / sizeof *files && ok; i++) {
+        char asset[64];
+        snprintf(asset, sizeof asset, "turnip/%s", files[i]);
+        snprintf(dst, sizeof dst, "drivers/" BUNDLED_TURNIP "/%s", files[i]);
+        ok = unpack_asset(asset, dst, true);
+    }
+    if (!ok) return;
+    char model[64] = "";
+    FILE *f = fopen("/sys/class/kgsl/kgsl-3d0/gpu_model", "r");
+    if (f) {
+        if (!fgets(model, sizeof model, f)) model[0] = 0;
+        fclose(f);
+    }
+    model[strcspn(model, "\r\n")] = 0;
+    bool adreno8 = !strncmp(model, "Adreno8", 7);
+    if (adreno8 && (f = fopen(ini, "a"))) {
+        fprintf(f, "vk_driver = %s\n", BUNDLED_TURNIP);
+        fclose(f);
+    }
+    fprintf(stderr, "[paths] first run: driver package %s in drivers/; GPU %s: %s\n", BUNDLED_TURNIP, model[0] ? model : "unknown",
+            adreno8 ? "chosen" : "the system's driver kept");
+}
+
 // An app has no environment of its own to set, and the runtime's switches (LARECOMP_*) are environment variables:
 // <data root>/env.txt holds them, one NAME=value a line (# comments), pushed with adb for a test run. Read after
 // pick_data_root, so LARECOMP_DATA_ROOT itself can't come from here; a variable already set wins.
