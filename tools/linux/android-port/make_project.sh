@@ -21,6 +21,12 @@ GAME_BUILD=${GAME_BUILD:-$WORK/build/android}
 # the public one has an id of its own, so it sits beside the personal build on the same phone instead of replacing it
 # (a different signing key would refuse the update anyway). The Java package (PKG, the namespace) stays the same.
 NO_GAMELIB=${NO_GAMELIB:-0}
+# GAMEBUILD=1: what the start screen builds the game code with (runtime/gamebuild.c) - zig as libzig.so (from ZIG,
+# fetch_zig_android.sh), and in assets/gamebuild/ (unpacked by runtime/platform/android.c) zig's C headers, the game
+# code's headers and entry file, and bionic's headers for them (the NDK's). The public APK has it; the personal one
+# ships lasgame.so ready-made and doesn't need its ~60 MB.
+GAMEBUILD=${GAMEBUILD:-0}
+ZIG=${ZIG:-$WORK/build/android/zig}
 APP_ID=${APP_ID:-org.recomp.za}
 APP_LABEL=${APP_LABEL:-ZA Recomp}
 
@@ -197,6 +203,32 @@ elif [ -f "$GAME_BUILD/lasgame.so" ]; then
     cp "$GAME_BUILD/lasgame.so" "$JNI/"
 else
     echo "  (no lasgame.so yet - the APK will install but have no game code)"
+fi
+
+if [ "$GAMEBUILD" = 1 ]; then
+    echo "=== game code builder (zig + headers) ==="
+    [ -x "$ZIG/zig" ] || { echo "no zig in $ZIG: fetch_zig_android.sh first"; exit 1; }
+    cp "$ZIG/zig" "$JNI/libzig.so"
+    G=$APP/app/src/main/assets/gamebuild
+    rm -rf "$G" && mkdir -p "$G/zig-lib/std" "$G/gamelib-src/sys"
+    cp -R "$ZIG/lib/include" "$G/zig-lib/"
+    : > "$G/zig-lib/std/std.zig"
+    for f in runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt; do
+        cp "$WORK/$f" "$G/gamelib-src/"
+    done
+    # bionic's headers: exactly what the game code's own pull in, as the NDK's clang resolves them for this target
+    NB=$NDK/toolchains/llvm/prebuilt/linux-x86_64
+    SYSI=$(realpath "$NB/sysroot/usr/include")
+    HDRS=$(cd "$WORK" && for f in runtime/cpu.h tools/gamelib_entry.c; do
+        "$NB/bin/clang" --target=aarch64-linux-android31 -Iruntime -x c -M "$f" | tr ' \\' '\n\n' | grep '\.h$'; done | sort -u)
+    for h in $HDRS; do
+        r=$(realpath -m "$h")
+        case "$r" in $SYSI/*) rel=${r#$SYSI/}; mkdir -p "$G/gamelib-src/sys/$(dirname "$rel")"; cp "$r" "$G/gamelib-src/sys/$rel" ;; esac
+    done
+    (cd "$G" && find . -type f ! -name files.txt | sed 's|^\./||' | sort > files.txt)
+    cp "$ZIG/LICENSE" "$APP/app/src/main/assets/licenses/zig-LICENSE.txt"
+    cp "$NB/sysroot/NOTICE" "$APP/app/src/main/assets/licenses/bionic-headers-LICENSE.txt"
+    echo "  libzig.so $(du -h "$JNI/libzig.so" | cut -f1); assets/gamebuild: $(wc -l < "$G/files.txt") files, $(du -sh "$G" | cut -f1) ($(find "$G/gamelib-src/sys" -name '*.h' | wc -l) bionic headers)"
 fi
 
 echo
