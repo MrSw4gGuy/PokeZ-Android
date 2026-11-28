@@ -66,7 +66,7 @@ if [ "$PUBLIC" = 1 ]; then
     # so nothing generated from a dump - lasgame.so, generated C, a font or shader cache from the player's files -
     # can ride along unnoticed
     LIST=$(unzip -Z1 "$APK")
-    BAD=$(grep -vE '^(AndroidManifest\.xml|resources\.arsc|classes[0-9]*\.dex|META-INF/.*|res/.*|kotlin/.*|DebugProbesKt\.bin|assets/fonts/(BIZUDPGothic-Regular\.ttf|BIZUDPGothic-OFL\.txt|DejaVuSans\.ttf|DejaVu-LICENSE\.txt)|assets/licenses/[A-Za-z0-9_-]+-LICENSE\.txt|lib/arm64-v8a/(libmain|libSDL3|libavformat|libavcodec|libavutil|libswscale|libshaderc_shared|libhook_impl|libmain_hook|libzig|liblasgen)\.so|assets/gamebuild/(files\.txt|zig-lib/(include/.*|std/std\.zig)|gamelib-src/(cpu\.h|simd\.h|simd_fp\.h|gamelib\.h|gamelib_entry\.c|hle_symbols\.txt|sys/.*\.h)))$' <<<"$LIST" || true)
+    BAD=$(grep -vE '^(AndroidManifest\.xml|resources\.arsc|assets/za-default\.ini|classes[0-9]*\.dex|META-INF/.*|res/.*|kotlin/.*|DebugProbesKt\.bin|assets/fonts/(BIZUDPGothic-Regular\.ttf|BIZUDPGothic-OFL\.txt|DejaVuSans\.ttf|DejaVu-LICENSE\.txt)|assets/licenses/[A-Za-z0-9_-]+-LICENSE\.txt|lib/arm64-v8a/(libmain|libSDL3|libavformat|libavcodec|libavutil|libswscale|libshaderc_shared|libhook_impl|libmain_hook|libzig|liblasgen)\.so|assets/gamebuild/(files\.txt|zig-lib/(include/.*|std/std\.zig)|gamelib-src/(cpu\.h|simd\.h|simd_fp\.h|gamelib\.h|gamelib_entry\.c|hle_symbols\.txt|sys/.*\.h)))$' <<<"$LIST" || true)
     [ -z "$BAD" ] || { echo "FAIL: not on the public APK's list:"; echo "$BAD" | head -20; exit 1; }
     echo "entries: $(wc -l <<<"$LIST"), all on the list (no lasgame.so)"
 fi

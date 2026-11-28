@@ -635,6 +635,11 @@ static void unpack_bundled_resources(void) {
         snprintf(out, sizeof out, "%s/%s", dir, files[i]);
         unpack_asset(asset, out, false);
     }
+    // (the public APK's first-run settings, za-default.ini: runtime/paths.c copies them to larecomp.ini when there is
+    // none yet - the personal APK has no such asset, and keeps the code's defaults)
+    char ini[1100];
+    snprintf(ini, sizeof ini, "%s/za-default.ini", dir);
+    unpack_asset("za-default.ini", ini, true);
     // (the game code builder's files: a few hundred, each checked by its size - a few ms once unpacked)
     SDL_IOStream *list = SDL_IOFromFile("gamebuild/files.txt", "rb");
     if (list) {
@@ -887,9 +892,12 @@ const char *plat_code_dir(const char *game_dir) {
     if (!base || !*base || !game_dir) return NULL;
     snprintf(dir, sizeof dir, "%s/gamecode", base);
     mkdir(dir, 0755);
-    char link[1100], want[1100], have[1100];
+    // (absolute: the start screen's game folder is relative to the data root - "extracted" - and a link holding that
+    // would point inside gamecode/)
+    char link[1100], want[1100], have[1100], abs_game[1024];
+    if (!realpath(game_dir, abs_game)) snprintf(abs_game, sizeof abs_game, "%s", game_dir);
     snprintf(link, sizeof link, "%s/exefs", dir);
-    snprintf(want, sizeof want, "%s/exefs", game_dir);
+    snprintf(want, sizeof want, "%s/exefs", abs_game);
     ssize_t n = readlink(link, have, sizeof have - 1);
     if (n < 0 || (size_t)n != strlen(want) || memcmp(have, want, (size_t)n)) {
         remove(link);

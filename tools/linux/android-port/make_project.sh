@@ -226,6 +226,8 @@ if [ "$GAMEBUILD" = 1 ]; then
         case "$r" in $SYSI/*) rel=${r#$SYSI/}; mkdir -p "$G/gamelib-src/sys/$(dirname "$rel")"; cp "$r" "$G/gamelib-src/sys/$rel" ;; esac
     done
     (cd "$G" && find . -type f ! -name files.txt | sed 's|^\./||' | sort > files.txt)
+    # (and the public APK's first-run settings: runtime/platform/android.c unpacks them for runtime/paths.c)
+    cp "$WORK/tools/linux/android-port/za-default-android.ini" "$APP/app/src/main/assets/za-default.ini"
     cp "$ZIG/LICENSE" "$APP/app/src/main/assets/licenses/zig-LICENSE.txt"
     cp "$NB/sysroot/NOTICE" "$APP/app/src/main/assets/licenses/bionic-headers-LICENSE.txt"
     echo "  libzig.so $(du -h "$JNI/libzig.so" | cut -f1); assets/gamebuild: $(wc -l < "$G/files.txt") files, $(du -sh "$G" | cut -f1) ($(find "$G/gamelib-src/sys" -name '*.h' | wc -l) bionic headers)"
