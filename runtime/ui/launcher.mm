@@ -3663,10 +3663,17 @@ extern "C" void launcher_run(const char *root) {
                 } else {
                     // ---- ready
                     page_title(dl, x, 104, "POKÉMON LEGENDS: Z-A", TR("Ready to play", "Pronto para jogar"));
+#ifdef __ANDROID__
+                    float ty = 196 + text(dl, F_BODY, 17, x, 196, C_SOFT, TR("Your game files are set up and the game's code "
+                                                                              "is compiled for this phone.", "Os seus arquivos do "
+                                                                              "jogo estão configurados e o código já foi "
+                                                                              "compilado para este celular."), w).y + 18;
+#else
                     float ty = 196 + text(dl, F_BODY, 17, x, 196, C_SOFT, TR("Your game files are set up and the game's code "
                                                                               "is compiled for this PC.", "Os seus arquivos do "
                                                                               "jogo estão configurados e o código já foi "
                                                                               "compilado para este PC."), w).y + 18;
+#endif
                     if (!g_save_scanned) saves_scan();
                     float cx = x;
                     cx += chip(dl, cx, ty, IC_CHECK, std::string(TR("Version ", "Versão ")) + game_version(g_root) +

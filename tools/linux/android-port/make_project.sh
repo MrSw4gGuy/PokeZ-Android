@@ -47,10 +47,45 @@ echo "=== our Activity ==="
 cat > "$APP/app/src/main/java/$PKGDIR/ZARecompActivity.java" <<JAVA
 package $PKG;
 
+import android.os.Bundle;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import org.libsdl.app.SDLActivity;
 
-/** SDLActivity does the whole Android side; all this adds is which libraries to load, and in what order. */
+/** SDLActivity does the whole Android side; this adds which libraries to load, in what order, and the full screen. */
 public class ZARecompActivity extends SDLActivity {
+    // Always the whole screen: no status bar at the top, no navigation bar (a swipe from the edge shows them for a
+    // moment). SDL hides them only while the game asks for fullscreen, and with the old setSystemUiVisibility flags
+    // (deprecated since Android 11), so they came back on the start screen and after Android's file picker or the
+    // notification shade. Done again each time the window gets the focus back. The camera cutout is drawn over too.
+    private void hideSystemBars() {
+        Window w = getWindow();
+        if (w == null) return;
+        w.setDecorFitsSystemWindows(false);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        w.setAttributes(lp);
+        WindowInsetsController c = w.getInsetsController();
+        if (c != null) {
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(WindowInsets.Type.systemBars());
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        hideSystemBars();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
     @Override
     protected String[] getLibraries() {
         // dependencies before dependents: the dynamic linker has no search path inside an APK
