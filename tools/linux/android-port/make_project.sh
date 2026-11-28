@@ -16,6 +16,13 @@ PKGDIR=org/recomp/za
 JNI=$APP/app/src/main/jniLibs/arm64-v8a
 # GAME_BUILD: the build folder whose libmain.so and lasgame.so go in (build_gamelib_android.sh BREL): one per game
 GAME_BUILD=${GAME_BUILD:-$WORK/build/android}
+# NO_GAMELIB=1: leave lasgame.so out even when GAME_BUILD has one - the public APK (za_apk.sh PUBLIC=1), which must
+# never carry game code (it is recompiled from the player's own dump). APP_ID / APP_LABEL: which app it installs as;
+# the public one has an id of its own, so it sits beside the personal build on the same phone instead of replacing it
+# (a different signing key would refuse the update anyway). The Java package (PKG, the namespace) stays the same.
+NO_GAMELIB=${NO_GAMELIB:-0}
+APP_ID=${APP_ID:-org.recomp.za}
+APP_LABEL=${APP_LABEL:-ZA Recomp}
 
 [ -f "$GAME_BUILD/libmain.so" ] || { echo "no libmain.so in $GAME_BUILD: build_gamelib_android.sh first"; exit 1; }
 
@@ -88,6 +95,8 @@ cat > "$APP/app/src/main/AndroidManifest.xml" <<'XML'
     </application>
 </manifest>
 XML
+# (the heredoc is quoted, so the label goes in afterwards; '|' as the delimiter: a label may hold '/')
+sed -i "s|android:label=\"ZA Recomp\"|android:label=\"$APP_LABEL\"|" "$APP/app/src/main/AndroidManifest.xml"
 
 echo "=== gradle files ==="
 cat > "$APP/settings.gradle" <<'GRADLE'
@@ -151,6 +160,7 @@ android {
     }
 }
 GRADLE
+sed -i "s|applicationId \"org.recomp.za\"|applicationId \"$APP_ID\"|" "$APP/app/build.gradle"
 
 echo "=== native libraries into jniLibs/arm64-v8a ==="
 cp "$GAME_BUILD/libmain.so" "$JNI/"
@@ -180,8 +190,10 @@ cp "$WORK/third_party/fonts/DejaVu/LICENSE" "$A/DejaVu-LICENSE.txt"
 mkdir -p "$APP/app/src/main/assets/licenses"
 cp "$WORK/third_party/sgsr/LICENSE" "$APP/app/src/main/assets/licenses/SnapdragonGSR-LICENSE.txt"
 ls -1 "$A" | sed 's/^/  /'
-# the recompiled game itself, if it has been built
-if [ -f "$GAME_BUILD/lasgame.so" ]; then
+# the recompiled game itself, if it has been built (and this is not the public APK)
+if [ "$NO_GAMELIB" = 1 ]; then
+    echo "  (public APK: no lasgame.so - the player builds the game code from their own files)"
+elif [ -f "$GAME_BUILD/lasgame.so" ]; then
     cp "$GAME_BUILD/lasgame.so" "$JNI/"
 else
     echo "  (no lasgame.so yet - the APK will install but have no game code)"

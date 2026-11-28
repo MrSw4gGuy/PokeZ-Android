@@ -1,15 +1,25 @@
 #!/bin/bash
 # The Z-A APK after a runtime change: libmain.so rebuilt in build/android-za (lasgame.so, from build_za.sh, is left as
 # it is - a runtime change does not touch the game code), then the project and the APK with that build folder's two
-# libraries. The APK carries game code generated from the player's own dump: it is for their phone only.
+# libraries. Two kinds:
+# - personal (the default): carries game code generated from the player's own dump - for their own devices only,
+#   never shared or published;
+# - PUBLIC=1: the same runtime without lasgame.so, as its own app (org.pokez.android, "PokeZ-Android", beside the
+#   personal one on a phone), for GitHub. The player builds the game code from their own files. A check at the end
+#   fails the build if anything but the known libraries and assets got into it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-/root/lasrecomp}
-OUT=${OUT:-"/mnt/d/Claude/Recomp/Pokemon Legends ZA/ZARecomp-za-debug.apk"}
+PUBLIC=${PUBLIC:-0}
+if [ "$PUBLIC" = 1 ]; then
+    OUT=${OUT:-"/mnt/d/Claude/Recomp/Pokemon Legends ZA/PokeZ-Android-public.apk"}
+else
+    OUT=${OUT:-"/mnt/d/Claude/Recomp/Pokemon Legends ZA/ZARecomp-za-debug.apk"}
+fi
 BREL=build/android-za
 N=/opt/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 
-[ -f "$WORK/$BREL/lasgame.so" ] || { echo "no $BREL/lasgame.so: build_za.sh first"; exit 1; }
+[ "$PUBLIC" = 1 ] || [ -f "$WORK/$BREL/lasgame.so" ] || { echo "no $BREL/lasgame.so: build_za.sh first"; exit 1; }
 
 echo "=== sync + compile check (build_android.sh) ==="
 bash "$HERE/build_android.sh" 2>&1 | grep -E "objects:|error:|RUNTIME OK"
@@ -39,8 +49,24 @@ MISS=$(comm -23 <("$N/llvm-nm" -D --undefined-only "$BREL/libmain.so" | awk '{pr
 echo "libmain.so undefined symbols: all provided"
 
 echo "=== project + APK ==="
-GAME_BUILD="$WORK/$BREL" bash "$HERE/make_project.sh" | tail -12
+if [ "$PUBLIC" = 1 ]; then
+    NO_GAMELIB=1 APP_ID=org.pokez.android APP_LABEL="PokeZ-Android" GAME_BUILD="$WORK/$BREL" bash "$HERE/make_project.sh" | tail -12
+else
+    GAME_BUILD="$WORK/$BREL" bash "$HERE/make_project.sh" | tail -12
+fi
 bash "$HERE/build_apk.sh" | tail -14
-cp "$(find "$WORK/build/android/app/app/build/outputs/apk" -name '*.apk' | head -1)" "$OUT"
+APK=$(find "$WORK/build/android/app/app/build/outputs/apk" -name '*.apk' | head -1)
+
+if [ "$PUBLIC" = 1 ]; then
+    echo "=== public APK: nothing of the game inside ==="
+    # an allow list, not a deny list: a new library or asset has to be added here on purpose (and its licence with it),
+    # so nothing generated from a dump - lasgame.so, generated C, a font or shader cache from the player's files -
+    # can ride along unnoticed
+    LIST=$(unzip -Z1 "$APK")
+    BAD=$(grep -vE '^(AndroidManifest\.xml|resources\.arsc|classes[0-9]*\.dex|META-INF/.*|res/.*|kotlin/.*|DebugProbesKt\.bin|assets/fonts/(BIZUDPGothic-Regular\.ttf|BIZUDPGothic-OFL\.txt|DejaVuSans\.ttf|DejaVu-LICENSE\.txt)|assets/licenses/[A-Za-z0-9_-]+-LICENSE\.txt|lib/arm64-v8a/(libmain|libSDL3|libavformat|libavcodec|libavutil|libswscale|libshaderc_shared|libhook_impl|libmain_hook)\.so)$' <<<"$LIST" || true)
+    [ -z "$BAD" ] || { echo "FAIL: not on the public APK's list:"; echo "$BAD" | head -20; exit 1; }
+    echo "entries: $(wc -l <<<"$LIST"), all on the list (no lasgame.so)"
+fi
+cp "$APK" "$OUT"
 echo "copied to $OUT"
 echo "ZA APK OK"
