@@ -640,7 +640,9 @@ static void unpack_bundled_resources(void) {
     char ini[1100];
     snprintf(ini, sizeof ini, "%s/za-default.ini", dir);
     unpack_asset("za-default.ini", ini, true);
-    // (the game code builder's files: a few hundred, each checked by its size - a few ms once unpacked)
+    // (the game code builder's files - zig's headers, Python's standard library, the generator: ~900 - each checked by
+    // its size, and not at all when files.txt is the one the last complete copy saved beside them: an update of the
+    // APK with other files has another list)
     SDL_IOStream *list = SDL_IOFromFile("gamebuild/files.txt", "rb");
     if (list) {
         Sint64 n = SDL_GetIOSize(list);
@@ -648,8 +650,20 @@ static void unpack_bundled_resources(void) {
         size_t got = txt ? SDL_ReadIO(list, txt, (size_t)n) : 0;
         SDL_CloseIO(list);
         int copied = 0, failed = 0;
+        char stamp[1100];
+        snprintf(stamp, sizeof stamp, "%s/gamebuild-files.txt", dir);
         if (txt) {
             txt[got] = 0;
+            FILE *sf = fopen(stamp, "rb");
+            char *was = (char *)malloc(got + 2);
+            size_t wn = sf ? fread(was, 1, got + 1, sf) : 0;
+            if (sf) fclose(sf);
+            bool same = wn == got && !memcmp(was, txt, got);
+            free(was);
+            if (same) { free(txt); txt = NULL; copied = -1; }
+        }
+        if (txt) {
+            char *keep = strdup(txt);  // (strtok cuts txt up: the stamp is the list as it was)
             for (char *line = strtok(txt, "\r\n"); line; line = strtok(NULL, "\r\n")) {
                 char asset[600], out[1100];
                 snprintf(asset, sizeof asset, "gamebuild/%s", line);
@@ -657,11 +671,50 @@ static void unpack_bundled_resources(void) {
                 if (unpack_asset(asset, out, true)) copied++; else failed++;
             }
             free(txt);
+            FILE *sf = failed ? NULL : fopen(stamp, "wb");
+            if (sf) fwrite(keep, 1, strlen(keep), sf), fclose(sf);
+            free(keep);
         }
-        __android_log_print(failed ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "ZARecomp", "game code builder files: %d in place, %d failed",
-                            copied, failed);
+        if (copied < 0)
+            __android_log_print(ANDROID_LOG_INFO, "ZARecomp", "game code builder files: in place (same list)");
+        else
+            __android_log_print(failed ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "ZARecomp",
+                                "game code builder files: %d in place, %d failed", copied, failed);
     }
     setenv("LARECOMP_RESOURCE_DIR", dir, 1);
+}
+
+// The public APK's first start (runtime/paths.c, right after it copied za-default.ini to the new larecomp.ini; the data
+// root is the working directory): its Turnip package (assets/turnip, tools/linux/android-port/fetch_turnip_android.sh)
+// into drivers/, where F1 > Video > GPU driver lists it, and chosen in larecomp.ini on an Adreno 8xx - the GPUs that build
+// is made for (kgsl's gpu_model: "Adreno830v2" on the S25+). Elsewhere the system's driver stays; a start that can't get
+// the GPU up on Turnip goes back to it by itself (android_vk.c: vk_driver_trial). The personal APK has no such assets.
+#define BUNDLED_TURNIP "turnip-gen8-v39"
+void plat_first_run_settings(const char *ini) {
+    char dst[256];
+    bool ok = true;
+    static const char *const files[] = {"meta.json", "libvulkan_freedreno.so"};
+    for (size_t i = 0; i < sizeof files / sizeof *files && ok; i++) {
+        char asset[64];
+        snprintf(asset, sizeof asset, "turnip/%s", files[i]);
+        snprintf(dst, sizeof dst, "drivers/" BUNDLED_TURNIP "/%s", files[i]);
+        ok = unpack_asset(asset, dst, true);
+    }
+    if (!ok) return;
+    char model[64] = "";
+    FILE *f = fopen("/sys/class/kgsl/kgsl-3d0/gpu_model", "r");
+    if (f) {
+        if (!fgets(model, sizeof model, f)) model[0] = 0;
+        fclose(f);
+    }
+    model[strcspn(model, "\r\n")] = 0;
+    bool adreno8 = !strncmp(model, "Adreno8", 7);
+    if (adreno8 && (f = fopen(ini, "a"))) {
+        fprintf(f, "vk_driver = %s\n", BUNDLED_TURNIP);
+        fclose(f);
+    }
+    fprintf(stderr, "[paths] first run: driver package %s in drivers/; GPU %s: %s\n", BUNDLED_TURNIP, model[0] ? model : "unknown",
+            adreno8 ? "chosen" : "the system's driver kept");
 }
 
 // An app has no environment of its own to set, and the runtime's switches (LARECOMP_*) are environment variables:

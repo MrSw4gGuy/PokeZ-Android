@@ -27,6 +27,7 @@ NO_GAMELIB=${NO_GAMELIB:-0}
 # ships lasgame.so ready-made and doesn't need its ~60 MB.
 GAMEBUILD=${GAMEBUILD:-0}
 ZIG=${ZIG:-$WORK/build/android/zig}
+LASGEN=${LASGEN:-$WORK/build/android/lasgen}  # (the generator: build_lasgen_android.sh)
 APP_ID=${APP_ID:-org.recomp.za}
 APP_LABEL=${APP_LABEL:-ZA Recomp}
 
@@ -183,6 +184,11 @@ android {
     // No externalNativeBuild: every .so is prebuilt by the Makefile and dropped into jniLibs.
     sourceSets { main { jniLibs.srcDirs = ['src/main/jniLibs'] } }
 
+    // aapt's default leaves out asset folders starting with "_" (and hidden files): Python's standard library has some
+    // the generator needs (compression/_common, zipfile/_path - assets/gamebuild/python). Only version-control and OS
+    // litter stays out.
+    androidResources { ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~' }
+
     packagingOptions {
         jniLibs {
             // Extracted to a real directory on install rather than mmap'd from the APK: the runtime dlopens
@@ -260,12 +266,35 @@ if [ "$GAMEBUILD" = 1 ]; then
         r=$(realpath -m "$h")
         case "$r" in $SYSI/*) rel=${r#$SYSI/}; mkdir -p "$G/gamelib-src/sys/$(dirname "$rel")"; cp "$r" "$G/gamelib-src/sys/$rel" ;; esac
     done
+    # the generator: liblasgen.so + CPython in the lib folder, Python's standard library and gen.py's sources (with the
+    # data it reads beside itself: rando/, ../runtime/game_addresses) in assets - laid out as <res>/python, <res>/lasgen
+    [ -x "$LASGEN/liblasgen.so" ] || { echo "no liblasgen.so in $LASGEN: build_lasgen_android.sh first"; exit 1; }
+    cp "$LASGEN/liblasgen.so" "$LASGEN/libpython3.14.so" "$JNI/"
+    cp -R "$LASGEN/python" "$G/"
+    mkdir -p "$G/lasgen/tools/rando" "$G/lasgen/runtime/game_addresses"
+    for f in gen.py lifter.py analyze.py nso.py flagfuse.py regpromote.py za_patches.py patches.py game_addresses.py \
+             pchtxt.py simd_c.py lasgen_uc.py; do
+        cp "$WORK/tools/$f" "$G/lasgen/tools/"
+    done
+    cp "$WORK/tools/linux/android-port/lasgen_android.py" "$G/lasgen/tools/"
+    cp "$WORK/tools/rando/patch_variants.json" "$G/lasgen/tools/rando/"
+    cp "$WORK"/runtime/game_addresses/*.h "$G/lasgen/runtime/game_addresses/"
+    cp "$LASGEN/LICENSE.txt" "$APP/app/src/main/assets/licenses/python-LICENSE.txt"
+    # Turnip for Adreno 8xx (fetch_turnip_android.sh): a driver package as the menu imports them (meta.json + library),
+    # installed into <data root>/drivers at the first start and chosen there on those GPUs (runtime/platform/android.c)
+    TURNIP=${TURNIP:-$WORK/build/android/turnip}
+    [ -f "$TURNIP/libvulkan_freedreno.so" ] || { echo "no Turnip in $TURNIP: fetch_turnip_android.sh first"; exit 1; }
+    T=$APP/app/src/main/assets/turnip
+    mkdir -p "$T"
+    cp "$TURNIP/libvulkan_freedreno.so" "$T/"
+    printf '{"name": "Turnip Gen8 v39 (Mesa 27.0.0-devel)", "libraryName": "libvulkan_freedreno.so"}\n' > "$T/meta.json"
+    cp "$WORK/tools/linux/android-port/turnip-LICENSE.txt" "$APP/app/src/main/assets/licenses/turnip-LICENSE.txt"
     (cd "$G" && find . -type f ! -name files.txt | sed 's|^\./||' | sort > files.txt)
     # (and the public APK's first-run settings: runtime/platform/android.c unpacks them for runtime/paths.c)
     cp "$WORK/tools/linux/android-port/za-default-android.ini" "$APP/app/src/main/assets/za-default.ini"
     cp "$ZIG/LICENSE" "$APP/app/src/main/assets/licenses/zig-LICENSE.txt"
     cp "$NB/sysroot/NOTICE" "$APP/app/src/main/assets/licenses/bionic-headers-LICENSE.txt"
-    echo "  libzig.so $(du -h "$JNI/libzig.so" | cut -f1); assets/gamebuild: $(wc -l < "$G/files.txt") files, $(du -sh "$G" | cut -f1) ($(find "$G/gamelib-src/sys" -name '*.h' | wc -l) bionic headers)"
+    echo "  libzig.so $(du -h "$JNI/libzig.so" | cut -f1), liblasgen.so + libpython3.14.so; assets/gamebuild: $(wc -l < "$G/files.txt") files, $(du -sh "$G" | cut -f1) ($(find "$G/gamelib-src/sys" -name '*.h' | wc -l) bionic headers)"
 fi
 
 echo
