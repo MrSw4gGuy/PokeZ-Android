@@ -12,6 +12,7 @@
 
 #include "gamebuild.h"
 #include "paths.h"
+#include "platform.h"
 #include "rt.h"
 
 static const GameLibTables *g_tables;
@@ -48,13 +49,18 @@ static bool exists(const char *p) {
 }
 
 // The places to look, in order (gamelib.h). Returns how many were filled.
-static int candidates(const char *game_dir, char out[3][1100]) {
+static int candidates(const char *game_dir, char out[4][1100]) {
     int n = 0;
     const char *env = getenv("LARECOMP_GAME_LIB");
     if (env && *env) snprintf(out[n++], 1100, "%s", env);
     char exe_side[1024];
     if (rt_resource(GAMELIB_NAME, NULL, exe_side, sizeof exe_side) && exists(exe_side))
         snprintf(out[n++], 1100, "%s", exe_side);
+#ifdef __ANDROID__
+    // (the one built on the phone, in internal storage: the game folder is on external storage, mounted noexec)
+    const char *code = plat_code_dir(game_dir);
+    if (code) snprintf(out[n++], 1100, "%s/%s", code, GAMELIB_NAME);
+#endif
     if (game_dir) snprintf(out[n++], 1100, "%s/%s", game_dir, GAMELIB_NAME);
     return n;
 }
@@ -76,7 +82,7 @@ bool gamelib_present(const char *game_dir) {
     // code (spawning a compiler, which an app cannot do).
     const char *env = getenv("LARECOMP_GAME_LIB");
     if (env && *env && exists(env)) return gamelib_load(game_dir, NULL, 0);
-    char c[3][1100];
+    char c[4][1100];
     int n = candidates(game_dir, c);
     for (int i = 0; i < n; i++)
         if (exists(c[i]) && id_matches(c[i], want)) return true;
@@ -118,7 +124,7 @@ bool gamelib_load(const char *game_dir, char *why, size_t why_size) {
             if (why) snprintf(why, why_size, "%s", g_error);
             return false;
         }
-        char c[3][1100];
+        char c[4][1100];
         int n = candidates(game_dir, c);
         const char *env = getenv("LARECOMP_GAME_LIB");
         for (int i = 0; i < n && !g_tables; i++) {

@@ -396,7 +396,13 @@ void menu_apply_window_requests(void *win) {
     static bool first = true;
     if (first || g_want_fullscreen_apply.exchange(false)) {
         first = false;
+#ifdef __ANDROID__
+        // (a phone: always the whole screen, whatever the ini says - the Activity hides the system bars too,
+        // make_project.sh ZARecompActivity - and the Video tab has no Fullscreen row)
+        SDL_SetWindowFullscreen(w, true);
+#else
         SDL_SetWindowFullscreen(w, g_settings.fullscreen);
+#endif
     }
     if (uint32_t r = __atomic_exchange_n(&g_window_resize_request, 0u, __ATOMIC_RELAXED))
         SDL_SetWindowSize(w, (int)(r >> 16), (int)(r & 0xffff));
@@ -715,12 +721,14 @@ static void tab_display(bool in_game) {
                    "Marcadores sobre personagens e lugares perto das laterais (nomes, marcadores de missão) se movem "
                    "com o HUD."),
                 "16:9");
+#ifndef __ANDROID__  // (a phone is always fullscreen: menu_apply_window_requests)
     bool fs = g_settings.fullscreen;
     if (opt_toggle(TR("Fullscreen", "Tela cheia"), &fs, false,
                    TR("Fills the screen. Also: F11, Alt+Enter or Cmd+Ctrl+F.", "Ocupa a tela toda. Também: F11, Alt+Enter ou Cmd+Ctrl+F."))) {
         g_settings.fullscreen = fs;
         g_want_fullscreen_apply.store(true);
     }
+#endif
     opt_toggle(TR("Show FPS", "Mostrar FPS"), &g_settings.show_fps, false,
                TR("Shows the frame rate in the top right corner.", "Mostra a taxa de quadros no canto superior direito."));
     {   // Pokémon Z-A's frame mode (runtime/hle/framepace.c rt_za_frame_cfg): applies from the next frame. Two rows: the

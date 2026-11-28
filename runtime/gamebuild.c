@@ -11,6 +11,10 @@
 #ifndef _WIN32
 #include <signal.h>
 #endif
+#ifdef __ANDROID__
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
 
 #include "gamelib.h"
 #include "paths.h"
@@ -234,6 +238,10 @@ typedef struct {
     char cc[1100];                     // compiler: zig (as `zig cc`), or LARECOMP_CC / clang
     bool zig;
     char inc[1100], entry[1100], hle[1100];  // headers the game code includes, tools/gamelib_entry.c, HLE names
+#ifdef __ANDROID__
+    char libdir[1100];   // the app's lib folder: zig (libzig.so), the generator (liblasgen.so), libmain.so to link with
+    char zig_lib[1100];  // zig's own C headers (res/zig-lib: ZIG_LIB_DIR - it can't find them beside libzig.so)
+#endif
 #ifdef _WIN32
     char implib[1100];  // the .exe's import library (the runtime functions the game code calls)
     char zig_rt[1100];  // the release's zig: its runtime built ahead of time (zig/rt, tools/zig_slim.sh), "" = none
@@ -247,6 +255,28 @@ static bool file_exists(const char *p) {
 
 static bool find_tools(Tools *t) {
     memset(t, 0, sizeof *t);
+#ifdef __ANDROID__
+    // (the public APK's builder, runtime/platform/android.c: programs only run from the lib folder, so zig and the
+    // generator are libzig.so / liblasgen.so there - lib*.so is all an APK's lib folder takes - and what they read
+    // is unpacked from the APK's assets into res/)
+    if (!plat_exe_path(t->libdir, sizeof t->libdir)) return false;
+    char *ls = strrchr(t->libdir, '/');
+    if (ls) *ls = 0;
+    if (!rt_resource("zig-lib/std/std.zig", NULL, t->zig_lib, sizeof t->zig_lib)) return false;
+    t->zig_lib[strlen(t->zig_lib) - strlen("/std/std.zig")] = 0;
+    setenv("ZIG_LIB_DIR", t->zig_lib, 1);
+    const char *e = getenv("LARECOMP_GEN");
+    const char *es = getenv("LARECOMP_GEN_SCRIPT");  // (LARECOMP_GEN=/system/bin/sh + a script: a test generator)
+    if (e && *e) snprintf(t->gen, sizeof t->gen, "%s", e);
+    else snprintf(t->gen, sizeof t->gen, "%s/liblasgen.so", t->libdir);
+    if (es && *es) snprintf(t->gen_script, sizeof t->gen_script, "%s", es);
+    if (!file_exists(t->gen)) return false;
+    e = getenv("LARECOMP_CC");
+    if (e && *e) snprintf(t->cc, sizeof t->cc, "%s", e);
+    else snprintf(t->cc, sizeof t->cc, "%s/libzig.so", t->libdir);
+    t->zig = true;
+    if (!file_exists(t->cc)) return false;
+#else
     const char *e = getenv("LARECOMP_GEN");
     // (LARECOMP_GEN=<a python> with LARECOMP_GEN_SCRIPT=<tools/gen.py>: a source checkout's generator in a release copy)
     const char *es = getenv("LARECOMP_GEN_SCRIPT");
@@ -263,6 +293,7 @@ static bool find_tools(Tools *t) {
     else if (rt_dev_mode() && file_exists("/usr/bin/clang")) snprintf(t->cc, sizeof t->cc, "/usr/bin/clang");
 #endif
     else return false;
+#endif  // __ANDROID__
     if (!rt_resource("gamelib-src" SEP "cpu.h", "runtime/cpu.h", t->inc, sizeof t->inc) ||
         !rt_resource("gamelib-src" SEP "gamelib_entry.c", "tools/gamelib_entry.c", t->entry, sizeof t->entry) ||
         !rt_resource("gamelib-src" SEP "hle_symbols.txt", "runtime/hle/hle_symbols.txt", t->hle, sizeof t->hle))
@@ -292,7 +323,12 @@ bool gamebuild_available(void) {
 
 // zig cc on Linux: an explicit target, so it uses its own glibc headers and stubs instead of looking for the system's
 // (SteamOS and other systems without development packages have none: "failed to find libc installation", #181)
-#if defined(__linux__) && defined(__x86_64__)
+// Android (bionic defines __linux__ too, so first): the system's libc is linked by hand (start_link) - zig has none for
+// it - and its headers come with the game code's (res/gamelib-src/sys, -nostdinc: jmp_buf is a different size in
+// zig's musl and glibc headers, and Cpu holds one)
+#if defined(__ANDROID__)
+#define ZIG_TARGET "aarch64-linux-android"
+#elif defined(__linux__) && defined(__x86_64__)
 #define ZIG_TARGET "x86_64-linux-gnu"
 #elif defined(__linux__) && defined(__aarch64__)
 #define ZIG_TARGET "aarch64-linux-gnu"
@@ -304,6 +340,12 @@ static void compiler(Args *a, const Tools *t) {
     add(a, t->cc);
     if (t->zig) add(a, "cc");
     if (t->zig && ZIG_TARGET[0]) add(a, "-target"), add(a, ZIG_TARGET);
+#ifdef __ANDROID__
+    // +lse: the atomics inline (LDADDAL, CASAL). zig turns outline atomics on for this target whatever the flags say,
+    // and their helpers (__aarch64_ldadd8_acq_rel...) are compiler-rt's, which nothing here links: the library would
+    // link and then not dlopen. ARMv8.1, checked before a build starts (gamebuild_run: HWCAP_ATOMICS).
+    add(a, "-mcpu=generic+lse");
+#endif
 }
 
 // ------------------------------------------------------------------ generator progress (its log)
@@ -546,6 +588,16 @@ static PlatProc start_compile(const Tools *t, const Unit *u) {
     char inc[1200];
     snprintf(inc, sizeof inc, "-I%s", t->inc);
     add(&a, inc);
+#ifdef __ANDROID__
+    // (the NDK's order: the compiler's own headers, then bionic's - its stdint.h / stddef.h #include_next them)
+    add(&a, "-nostdinc");
+    snprintf(inc, sizeof inc, "%s/include", t->zig_lib);
+    add(&a, "-isystem"), add(&a, inc);
+    snprintf(inc, sizeof inc, "%s/sys/aarch64-linux-android", t->inc);
+    add(&a, "-isystem"), add(&a, inc);
+    snprintf(inc, sizeof inc, "%s/sys", t->inc);
+    add(&a, "-isystem"), add(&a, inc);
+#endif
     char id[GAMELIB_FULL_ID_SIZE + 32];
     snprintf(id, sizeof id, "-DGAMELIB_ID=\"%s\"", g_full_id);
     add(&a, id);
@@ -592,6 +644,27 @@ static PlatProc start_link(const Tools *t, const Units *units, const char *work,
         add(&a, t->implib);
     } else
 #endif
+#ifdef __ANDROID__
+    {   // ld.lld itself: zig cc would link a C library of its own for the target, and it has none for Android. The
+        // runtime functions the game code calls are libmain.so's (in the lib folder, as the NDK build links it), the
+        // C library the phone's own. 16 KB pages: what Android 15+ devices may run with (a 4 KB-aligned library fails
+        // to load there).
+        char opt[1200];
+        add(&a, t->cc);
+        add(&a, "ld.lld");
+        add_split(&a, GAMELIB_SHARED);
+        add(&a, "-soname"), add(&a, GAMELIB_NAME);
+        add(&a, "-o"), add(&a, out);
+        add(&a, at);
+        snprintf(opt, sizeof opt, "-L%s", t->libdir);
+        add(&a, opt);
+        add(&a, "-lmain");
+        add(&a, "-L/system/lib64");
+        add(&a, "-lc"), add(&a, "-lm"), add(&a, "-ldl");
+        add(&a, "-z"), add(&a, "noexecstack");
+        add(&a, "-z"), add(&a, "max-page-size=16384");
+    }
+#else
     {
         compiler(&a, t);
         add_split(&a, GAMELIB_SHARED);
@@ -602,6 +675,7 @@ static PlatProc start_link(const Tools *t, const Units *units, const char *work,
         add(&a, t->implib);
 #endif
     }
+#endif  // __ANDROID__
     PlatProc p = spawn(a.v, log);
     args_free(&a);
     return p;
@@ -613,6 +687,18 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     static bool registered;
     if (!registered) registered = true, atexit(end_all);
     g_killed = false, g_cfg_stopped = false;
+#ifdef __ANDROID__
+    // built in internal storage, beside a link to the game folder's exefs/ (plat_code_dir: external storage is
+    // noexec), where gamelib.c looks for it; and only on a CPU with the ARMv8.1 atomics the code is compiled with
+    // (compiler: +lse) - without them it would build fine and then stop at the first one
+    if (!(getauxval(AT_HWCAP) & HWCAP_ATOMICS)) {
+        snprintf(why, why_size, "this phone's processor is too old to run the game code (it has no ARMv8.1 atomics)");
+        return false;
+    }
+    const char *code_dir = plat_code_dir(game_dir);
+    if (!code_dir) { snprintf(why, why_size, "the app's internal storage isn't available"); return false; }
+    game_dir = code_dir;
+#endif
     if (!gamelib_full_id(game_dir, g_full_id, sizeof g_full_id)) {
         snprintf(why, why_size, "the game files' exefs/main is missing or unreadable");
         return false;

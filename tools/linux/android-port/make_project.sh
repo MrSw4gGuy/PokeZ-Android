@@ -21,6 +21,12 @@ GAME_BUILD=${GAME_BUILD:-$WORK/build/android}
 # the public one has an id of its own, so it sits beside the personal build on the same phone instead of replacing it
 # (a different signing key would refuse the update anyway). The Java package (PKG, the namespace) stays the same.
 NO_GAMELIB=${NO_GAMELIB:-0}
+# GAMEBUILD=1: what the start screen builds the game code with (runtime/gamebuild.c) - zig as libzig.so (from ZIG,
+# fetch_zig_android.sh), and in assets/gamebuild/ (unpacked by runtime/platform/android.c) zig's C headers, the game
+# code's headers and entry file, and bionic's headers for them (the NDK's). The public APK has it; the personal one
+# ships lasgame.so ready-made and doesn't need its ~60 MB.
+GAMEBUILD=${GAMEBUILD:-0}
+ZIG=${ZIG:-$WORK/build/android/zig}
 APP_ID=${APP_ID:-org.recomp.za}
 APP_LABEL=${APP_LABEL:-ZA Recomp}
 
@@ -41,10 +47,45 @@ echo "=== our Activity ==="
 cat > "$APP/app/src/main/java/$PKGDIR/ZARecompActivity.java" <<JAVA
 package $PKG;
 
+import android.os.Bundle;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import org.libsdl.app.SDLActivity;
 
-/** SDLActivity does the whole Android side; all this adds is which libraries to load, and in what order. */
+/** SDLActivity does the whole Android side; this adds which libraries to load, in what order, and the full screen. */
 public class ZARecompActivity extends SDLActivity {
+    // Always the whole screen: no status bar at the top, no navigation bar (a swipe from the edge shows them for a
+    // moment). SDL hides them only while the game asks for fullscreen, and with the old setSystemUiVisibility flags
+    // (deprecated since Android 11), so they came back on the start screen and after Android's file picker or the
+    // notification shade. Done again each time the window gets the focus back. The camera cutout is drawn over too.
+    private void hideSystemBars() {
+        Window w = getWindow();
+        if (w == null) return;
+        w.setDecorFitsSystemWindows(false);
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        w.setAttributes(lp);
+        WindowInsetsController c = w.getInsetsController();
+        if (c != null) {
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            c.hide(WindowInsets.Type.systemBars());
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        hideSystemBars();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
     @Override
     protected String[] getLibraries() {
         // dependencies before dependents: the dynamic linker has no search path inside an APK
@@ -197,6 +238,34 @@ elif [ -f "$GAME_BUILD/lasgame.so" ]; then
     cp "$GAME_BUILD/lasgame.so" "$JNI/"
 else
     echo "  (no lasgame.so yet - the APK will install but have no game code)"
+fi
+
+if [ "$GAMEBUILD" = 1 ]; then
+    echo "=== game code builder (zig + headers) ==="
+    [ -x "$ZIG/zig" ] || { echo "no zig in $ZIG: fetch_zig_android.sh first"; exit 1; }
+    cp "$ZIG/zig" "$JNI/libzig.so"
+    G=$APP/app/src/main/assets/gamebuild
+    rm -rf "$G" && mkdir -p "$G/zig-lib/std" "$G/gamelib-src/sys"
+    cp -R "$ZIG/lib/include" "$G/zig-lib/"
+    : > "$G/zig-lib/std/std.zig"
+    for f in runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt; do
+        cp "$WORK/$f" "$G/gamelib-src/"
+    done
+    # bionic's headers: exactly what the game code's own pull in, as the NDK's clang resolves them for this target
+    NB=$NDK/toolchains/llvm/prebuilt/linux-x86_64
+    SYSI=$(realpath "$NB/sysroot/usr/include")
+    HDRS=$(cd "$WORK" && for f in runtime/cpu.h tools/gamelib_entry.c; do
+        "$NB/bin/clang" --target=aarch64-linux-android31 -Iruntime -x c -M "$f" | tr ' \\' '\n\n' | grep '\.h$'; done | sort -u)
+    for h in $HDRS; do
+        r=$(realpath -m "$h")
+        case "$r" in $SYSI/*) rel=${r#$SYSI/}; mkdir -p "$G/gamelib-src/sys/$(dirname "$rel")"; cp "$r" "$G/gamelib-src/sys/$rel" ;; esac
+    done
+    (cd "$G" && find . -type f ! -name files.txt | sed 's|^\./||' | sort > files.txt)
+    # (and the public APK's first-run settings: runtime/platform/android.c unpacks them for runtime/paths.c)
+    cp "$WORK/tools/linux/android-port/za-default-android.ini" "$APP/app/src/main/assets/za-default.ini"
+    cp "$ZIG/LICENSE" "$APP/app/src/main/assets/licenses/zig-LICENSE.txt"
+    cp "$NB/sysroot/NOTICE" "$APP/app/src/main/assets/licenses/bionic-headers-LICENSE.txt"
+    echo "  libzig.so $(du -h "$JNI/libzig.so" | cut -f1); assets/gamebuild: $(wc -l < "$G/files.txt") files, $(du -sh "$G" | cut -f1) ($(find "$G/gamelib-src/sys" -name '*.h' | wc -l) bionic headers)"
 fi
 
 echo

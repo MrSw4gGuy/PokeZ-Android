@@ -587,6 +587,40 @@ static void point_at_game_lib(void) {
 // Roboto lacks the "□" (U+25A1) the game looks up unchecked at startup (issue #45), so pl.c rightly passes it over.
 // Copied out to internal storage once (again only if the size changed); rt_resource finds them through
 // LARECOMP_RESOURCE_DIR. SDL_IOFromFile reads a relative path from the APK's assets on Android.
+// The public APK (za_apk.sh PUBLIC=1) also carries what the start screen builds the game code with (runtime/gamebuild.c):
+// zig's C headers and the game code's own (assets/gamebuild/, listed in its files.txt - an AAssetManager lists no
+// subfolders), unpacked the same way to res/zig-lib and res/gamelib-src. zig itself is libzig.so in the lib folder:
+// the one place an app may run a program from (W^X on its data folders).
+static bool unpack_asset(const char *asset, const char *out, bool quiet) {
+    SDL_IOStream *in = SDL_IOFromFile(asset, "rb");
+    if (!in) {
+        if (!quiet) __android_log_print(ANDROID_LOG_WARN, "ZARecomp", "asset %s: %s", asset, SDL_GetError());
+        return false;
+    }
+    Sint64 size = SDL_GetIOSize(in);
+    struct stat st;
+    if (size >= 0 && stat(out, &st) == 0 && st.st_size == size) { SDL_CloseIO(in); return true; }  // (already there)
+    for (char *s = strchr(out + 1, '/'), p[1100]; s; s = strchr(s + 1, '/')) {  // (its folders: mkdir -p)
+        snprintf(p, sizeof p, "%.*s", (int)(s - out), out);
+        mkdir(p, 0755);
+    }
+    char tmp[1110];
+    snprintf(tmp, sizeof tmp, "%s.tmp", out);
+    FILE *f = fopen(tmp, "wb");
+    bool ok = f != NULL;
+    char buf[65536];
+    size_t k;
+    while (ok && (k = SDL_ReadIO(in, buf, sizeof buf)) > 0) ok = fwrite(buf, 1, k, f) == k;
+    SDL_CloseIO(in);
+    if (f) ok = fclose(f) == 0 && ok;
+    if (ok && rename(tmp, out) == 0) {
+        if (!quiet) __android_log_print(ANDROID_LOG_INFO, "ZARecomp", "unpacked %s (%lld bytes)", asset, (long long)size);
+        return true;
+    }
+    remove(tmp);
+    return false;
+}
+
 static void unpack_bundled_resources(void) {
     if (getenv("LARECOMP_RESOURCE_DIR")) return;
     const char *base = SDL_GetAndroidInternalStoragePath();
@@ -596,29 +630,36 @@ static void unpack_bundled_resources(void) {
     mkdir(dir, 0755);
     static const char *const files[] = {"BIZUDPGothic-Regular.ttf", "DejaVuSans.ttf"};
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
-        char asset[128], out[1100], tmp[1110];
+        char asset[128], out[1100];
         snprintf(asset, sizeof asset, "fonts/%s", files[i]);
         snprintf(out, sizeof out, "%s/%s", dir, files[i]);
-        SDL_IOStream *in = SDL_IOFromFile(asset, "rb");
-        if (!in) {
-            __android_log_print(ANDROID_LOG_WARN, "ZARecomp", "asset %s: %s", asset, SDL_GetError());
-            continue;
+        unpack_asset(asset, out, false);
+    }
+    // (the public APK's first-run settings, za-default.ini: runtime/paths.c copies them to larecomp.ini when there is
+    // none yet - the personal APK has no such asset, and keeps the code's defaults)
+    char ini[1100];
+    snprintf(ini, sizeof ini, "%s/za-default.ini", dir);
+    unpack_asset("za-default.ini", ini, true);
+    // (the game code builder's files: a few hundred, each checked by its size - a few ms once unpacked)
+    SDL_IOStream *list = SDL_IOFromFile("gamebuild/files.txt", "rb");
+    if (list) {
+        Sint64 n = SDL_GetIOSize(list);
+        char *txt = n > 0 ? (char *)malloc((size_t)n + 1) : NULL;
+        size_t got = txt ? SDL_ReadIO(list, txt, (size_t)n) : 0;
+        SDL_CloseIO(list);
+        int copied = 0, failed = 0;
+        if (txt) {
+            txt[got] = 0;
+            for (char *line = strtok(txt, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+                char asset[600], out[1100];
+                snprintf(asset, sizeof asset, "gamebuild/%s", line);
+                snprintf(out, sizeof out, "%s/%s", dir, line);
+                if (unpack_asset(asset, out, true)) copied++; else failed++;
+            }
+            free(txt);
         }
-        Sint64 size = SDL_GetIOSize(in);
-        struct stat st;
-        if (size > 0 && stat(out, &st) == 0 && st.st_size == size) { SDL_CloseIO(in); continue; }  // (already there)
-        snprintf(tmp, sizeof tmp, "%s.tmp", out);
-        FILE *f = fopen(tmp, "wb");
-        bool ok = f != NULL;
-        char buf[65536];
-        size_t k;
-        while (ok && (k = SDL_ReadIO(in, buf, sizeof buf)) > 0) ok = fwrite(buf, 1, k, f) == k;
-        SDL_CloseIO(in);
-        if (f) ok = fclose(f) == 0 && ok;
-        if (ok && rename(tmp, out) == 0)
-            __android_log_print(ANDROID_LOG_INFO, "ZARecomp", "unpacked %s (%lld bytes)", asset, (long long)size);
-        else
-            remove(tmp);
+        __android_log_print(failed ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "ZARecomp", "game code builder files: %d in place, %d failed",
+                            copied, failed);
     }
     setenv("LARECOMP_RESOURCE_DIR", dir, 1);
 }
@@ -803,20 +844,67 @@ void plat_crash_handler_install(void) {
     sigaction(SIGABRT, &sa, NULL);
 }
 
-// ---- child processes: there are none
-// An app cannot exec a binary of its own (W^X on the data directory), which is exactly what the start screen does
-// on the desktop when it compiles the game code. On Android that library is built ahead of time and shipped, so
-// nothing here should ever be called; failing cleanly is what lets the caller say so instead of crashing.
+// ---- child processes: the game code builder's (runtime/gamebuild.c), as linux.c starts them
+// An app can't exec a file from its data folders (W^X since Android 10), only from its lib folder - where the public
+// APK keeps zig (libzig.so, extracted on install: useLegacyPackaging) - or the system's own (/system/bin/sh). The
+// personal APK ships lasgame.so ready-made and never starts any.
 #include <ftw.h>
+#include <spawn.h>
 #include <sys/wait.h>
+extern char **environ;
 
 PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_log) {
-    (void)argv, (void)log_path, (void)append_log;
-    errno = ENOSYS;
-    return 0;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 1, log_path ? log_path : "/dev/null",
+                                     O_WRONLY | O_CREAT | (append_log ? O_APPEND : O_TRUNC), 0644);
+    posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    posix_spawnattr_t at;  // (its own process group: plat_proc_kill ends what it starts)
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&at, 0);
+    pid_t pid;
+    int rc = posix_spawn(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
+    posix_spawnattr_destroy(&at);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc) __android_log_print(ANDROID_LOG_WARN, "ZARecomp", "spawn %s: %s", argv[0], strerror(rc));
+    return rc ? 0 : (PlatProc)pid;
 }
-void plat_proc_kill(PlatProc p) { (void)p; }
-int plat_proc_wait(PlatProc p, bool block) { (void)p, (void)block; return 255; }
+void plat_proc_kill(PlatProc p) {
+    kill(-(pid_t)p, SIGKILL);
+    waitpid((pid_t)p, NULL, 0);
+}
+int plat_proc_wait(PlatProc p, bool block) {
+    int st = 0;
+    pid_t r = waitpid((pid_t)p, &st, block ? 0 : WNOHANG);
+    if (r == 0) return -1;
+    if (r < 0) return 255;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? PLAT_PROC_SIGNALED + WTERMSIG(st) : 255;
+}
+
+// Where the game code is built and loaded from: internal storage (<files>/gamecode), not the data root on external
+// storage - that one is mounted noexec, so a lasgame.so there would not dlopen, and its FUSE layer makes the build's
+// ~3,500 files slower to write. exefs/ stays in the game folder (nsp_setup); a link to it here is what the builder
+// reads (gamebuild.c, gamelib.c). NULL: no internal storage (never on a phone).
+const char *plat_code_dir(const char *game_dir) {
+    static char dir[1024];
+    const char *base = SDL_GetAndroidInternalStoragePath();
+    if (!base || !*base || !game_dir) return NULL;
+    snprintf(dir, sizeof dir, "%s/gamecode", base);
+    mkdir(dir, 0755);
+    // (absolute: the start screen's game folder is relative to the data root - "extracted" - and a link holding that
+    // would point inside gamecode/)
+    char link[1100], want[1100], have[1100], abs_game[1024];
+    if (!realpath(game_dir, abs_game)) snprintf(abs_game, sizeof abs_game, "%s", game_dir);
+    snprintf(link, sizeof link, "%s/exefs", dir);
+    snprintf(want, sizeof want, "%s/exefs", abs_game);
+    ssize_t n = readlink(link, have, sizeof have - 1);
+    if (n < 0 || (size_t)n != strlen(want) || memcmp(have, want, (size_t)n)) {
+        remove(link);
+        if (symlink(want, link)) __android_log_print(ANDROID_LOG_WARN, "ZARecomp", "gamecode/exefs link: %s", strerror(errno));
+    }
+    return dir;
+}
 
 static int rm_entry(const char *path, const struct stat *sb, int flag, struct FTW *ftw) {
     (void)sb, (void)flag, (void)ftw;
